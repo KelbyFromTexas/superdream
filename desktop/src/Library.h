@@ -56,6 +56,12 @@ class Library {
 
 // One running cartridge. The emulator core is a process-wide singleton, so at
 // most one session exists at a time.
+//
+// Quick resume never outranks the battery save. A snapshot holds the game's
+// memory but not the save file, so restoring one from before the last in-game
+// save would put the player back and let the next save overwrite the newer
+// one. Each snapshot is therefore paired with the digest of the battery save
+// it was taken beside, and is only restored while that save is unchanged.
 class Session {
  public:
   ~Session();
@@ -70,13 +76,16 @@ class Session {
   void step(int keys);
   void save();
   void close();
-  // A note for the player when the resume snapshot could not be restored.
+  // A note for the player when the resume snapshot was not used.
   const std::string &warning() const { return note; }
 
  private:
   friend class Library;
   Session(const Cartridge &item, const files::Path &directory);
-  files::Path resume;
+  // The snapshot, the battery save it belongs with, and a record of that
+  // save's digest at the moment the snapshot was written.
+  files::Path resume, battery, paired;
+  void record() const;
   size_t size = 0;
   int w = 0, h = 0;
   double hz = 60;

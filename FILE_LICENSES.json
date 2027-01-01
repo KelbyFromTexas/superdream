@@ -134,12 +134,12 @@
     },
     "desktop/README.md": {
       "license": "MIT",
-      "sha256": "9f36dd56b85656c708efef89eb225cec17f27957cd5346ce34302139ff62cc9e",
+      "sha256": "d080445fbb7f71cfefaa4df3c9ea5ed181c460c242f7df4169601e662c74b925",
       "source": "desktop/README.md"
     },
     "desktop/setup.py": {
       "license": "MIT",
-      "sha256": "608b36b475d6f4623a0102c98462a2ce64b9bcaf96c5e9560da1e2ef2dca6eed",
+      "sha256": "535c4bd017b6051880a4d56f9ec06870f066a3b8bbbc518df2c435ce01819b0f",
       "source": "desktop/setup.py"
     },
     "desktop/src/Audio.cpp": {
@@ -214,12 +214,12 @@
     },
     "desktop/src/Library.cpp": {
       "license": "MIT",
-      "sha256": "3ac5ae64ad3fe1f546ee9b95465d0b7bcdad8227f432028bb509e7c3230aacfc",
+      "sha256": "aef4a7ddcb0f5e8a4e58899962fdfb9f2464d956796d9cfa69c1675a1e47a688",
       "source": "desktop/src/Library.cpp"
     },
     "desktop/src/Library.h": {
       "license": "MIT",
-      "sha256": "87712c55da470c02148e58b37b9a6faf23460d0cf81d58b53f571ac8b95174ff",
+      "sha256": "cfe176f8b6cd9b30ce6605ce21e48fafa46af38972665a9f29283cfb28ff3eb2",
       "source": "desktop/src/Library.h"
     },
     "desktop/src/Main.cpp": {
@@ -274,7 +274,7 @@
     },
     "desktop/tests/Check.cpp": {
       "license": "MIT",
-      "sha256": "81874e5f39c27827fb46cdfc2bb8942f85d005edbeec56bd222cb5ee5bd4d181",
+      "sha256": "2d1c8586dbab10b50b38c2fdd2864382065a0b62a78822fe95d4b14f4852bd60",
       "source": "desktop/tests/Check.cpp"
     },
     "ios/Console/AppSettings.swift": {

@@ -4,7 +4,7 @@ A native desktop console built on the same emulator driver, library layout and p
 
 ## What works
 
-- **Classic** for Game Boy, Game Boy Color and Game Boy Advance games. Your ROM and saves stay in one folder on your computer. Closing a game keeps your place, and it resumes there next time.
+- **Classic** for Game Boy, Game Boy Color and Game Boy Advance games. Your ROM and saves stay in one folder on your computer. Closing a game keeps your place, and it resumes there next time. A resume point never outranks your in-game save: if the game was saved and then ended without closing, it starts from that save.
 - **The library shelf.** Add games with **Add game** or by dropping files on the window. Rename, start over or remove a game from **More**.
 - **Enhanced graphics for Grove.** The Sunseed sample cartridge runs in the emulator while the garden is drawn in 3D, as on iOS. The Meadow surface, normals and shadow passes are ported to OpenGL.
 - **Graphics packs.** Import a base or a personal overlay from **Graphics**, switch between Classic and enhanced, or remove them. Plain `PRSMN001` and compact `SDREAM02` archives are both read. Every file is checked against the pack's digests before it is used.
@@ -49,7 +49,7 @@ This needs a `clang` that can assemble for ARM, which llvm-mingw and the usual L
 python desktop/setup.py check
 ```
 
-This builds the sample, a personal pack, a damaged pack and a synthetic compact pack, then runs a small program with no window. It adds and runs the Sunseed cartridge, moves the bee with the pad, closes and resumes it, and installs, layers, switches off and removes each pack. The compact pack needs `brotli>=1.2` and `numpy` in your Python, as on a Mac, and is skipped without them.
+This builds the sample, a personal pack, a damaged pack and a synthetic compact pack, then runs a small program with no window. It adds and runs the Sunseed cartridge, moves the bee with the pad, closes and resumes it, and installs, layers, switches off and removes each pack. A second generated cartridge counts button presses in battery RAM. It is saved, ended without closing, reopened and saved again, to check that an older resume point is never restored over a newer save. The compact pack needs `brotli>=1.2` and `numpy` in your Python, as on a Mac, and is skipped without them.
 
 ## Play
 

@@ -222,6 +222,61 @@ def pack(*arguments):
                    check=True, capture_output=True)
 
 
+def counter_cartridge():
+    """A Game Boy program that counts presses of A and keeps the count in battery RAM.
+
+    Every press is an in-game save, which is what the resume checks need. The
+    count is mirrored at C000 so a check can read it from the running game.
+    """
+    code, labels, jumps = bytearray(), {}, []
+
+    def emit(*values):
+        code.extend(values)
+
+    def label(name):
+        labels[name] = len(code)
+
+    def jump(opcode, name):
+        emit(opcode, 0)
+        jumps.append((len(code) - 1, name))
+
+    emit(0xF3)                          # di
+    emit(0x3E, 0x0A, 0xEA, 0x00, 0x00)  # enable cartridge RAM
+    emit(0xFA, 0x00, 0xA0)              # ld a,(A000)
+    emit(0xFE, 0xFF)                    # fresh battery RAM may read FF
+    jump(0x20, "keep")                  # jr nz
+    emit(0xAF)                          # xor a
+    label("keep")
+    emit(0x4F, 0xEA, 0x00, 0xC0)        # ld c,a ; ld (C000),a
+    emit(0x06, 0x01)                    # ld b,1: A was up
+    label("frame")
+    label("until")
+    emit(0xFA, 0x44, 0xFF, 0xFE, 144)   # wait for line 144
+    jump(0x20, "until")
+    label("while")
+    emit(0xFA, 0x44, 0xFF, 0xFE, 144)   # and for it to pass
+    jump(0x28, "while")
+    emit(0x3E, 0x10, 0xEA, 0x00, 0xFF)  # select the action buttons
+    emit(0xFA, 0x00, 0xFF, 0xFA, 0x00, 0xFF, 0xE6, 0x01)  # bit 0 clear: A is down
+    emit(0x57, 0xB7)                    # ld d,a ; or a
+    jump(0x20, "store")                 # up now
+    emit(0x78, 0xB7)                    # ld a,b ; or a
+    jump(0x28, "store")                 # already down last frame
+    emit(0x0C, 0x79, 0xEA, 0x00, 0xA0, 0xEA, 0x00, 0xC0)  # count, save, mirror
+    label("store")
+    emit(0x42)                          # ld b,d
+    jump(0x18, "frame")
+    for at, name in jumps:
+        code[at] = (labels[name] - (at + 1)) & 0xFF
+    rom = bytearray(32768)
+    rom[0x100:0x104] = bytes([0x00, 0xC3, 0x50, 0x01])  # nop ; jp 0150
+    rom[0x104:0x108] = bytes([0xCE, 0xED, 0x66, 0x66])  # the bytes the core recognises
+    rom[0x134:0x13B] = b"COUNTER"
+    rom[0x147:0x14A] = bytes([0x03, 0x00, 0x02])        # MBC1 with battery RAM, 32 KiB, 8 KiB
+    rom[0x150:0x150 + len(code)] = code
+    return bytes(rom)
+
+
 def check():
     """Run the headless checks against freshly made cartridges and packs."""
     program = WORK / "build" / ("checks.exe" if WINDOWS else "checks")
@@ -233,6 +288,7 @@ def check():
         inputs = Path(scratch) / "inputs"
         shutil.copytree(WORK / "sample", inputs)
         (inputs / "not-a-game.gba").write_bytes(b"This is not a cartridge. " * 40)
+        (inputs / "counter.gb").write_bytes(counter_cartridge())
         # The colours from ios/Tools/PACKS.md, as a base and as a personal pack.
         garden = inputs / "garden"
         pack("extract", inputs / "Garden.prismpack", garden)

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <fstream>
 
 #include "Audio.h"
 #include "Hash.h"
@@ -36,6 +37,32 @@ std::string identity(const files::Path &file) {
   auto bytes = files::read(file, 192, 33'554'432);
   if (!bytes) throw ImportError::unsupported();
   return sha1Hex(bytes->data(), bytes->size());
+}
+
+// What the battery save holds right now. The core maps the file, so this
+// reads the same bytes the game has written, during a session or after one.
+std::string batteryDigest(const files::Path &file) {
+  std::ifstream in(file, std::ios::binary);
+  Sha256 hash;
+  std::vector<char> block(1 << 16);
+  uint64_t total = 0;
+  while (in) {
+    in.read(block.data(), std::streamsize(block.size()));
+    auto count = in.gcount();
+    if (count <= 0) break;
+    hash.update(block.data(), size_t(count));
+    total += uint64_t(count);
+  }
+  return total ? hash.hex() : "empty";
+}
+
+void setAside(const files::Path &file, const char *suffix) {
+  std::error_code ec;
+  auto aside = file;
+  aside += suffix;
+  fs::remove(aside, ec);
+  fs::rename(file, aside, ec);
+  if (ec) fs::remove(file, ec);
 }
 
 files::Path titleFile(const files::Path &file) {
@@ -115,6 +142,7 @@ bool Library::hasResume(const Cartridge &item) const {
 void Library::discardResume(const Cartridge &item) const {
   std::error_code ec;
   fs::remove(directory / files::fromUtf8(item.id + "-v1.state"), ec);
+  fs::remove(directory / files::fromUtf8(item.id + "-v1.battery"), ec);
 }
 
 std::unique_ptr<Session> Library::open(const Cartridge &item) const {
@@ -125,28 +153,48 @@ std::unique_ptr<Session> Library::open(const Cartridge &item) const {
 Session::Session(const Cartridge &item, const files::Path &directory) {
   if (owner) throw ImportError::occupied();
   resume = directory / files::fromUtf8(item.id + "-v1.state");
-  auto save = directory / files::fromUtf8(item.id + ".sav");
-  audio::Gate quiet;
-  size = size_t(gameBoot(files::utf8(item.file).c_str(), files::utf8(save).c_str()));
-  if (!size) throw ImportError::unsupported();
-  hz = gameRate();
-  w = gameWidth();
-  h = gameHeight();
+  paired = directory / files::fromUtf8(item.id + "-v1.battery");
+  battery = directory / files::fromUtf8(item.id + ".sav");
+  // Before the core opens the save: is it still the one the snapshot was
+  // taken beside? Without a record, only an empty save has nothing to lose.
+  auto expected = files::readText(paired, 128);
+  auto present = batteryDigest(battery);
+  bool matches = expected ? *expected == present : present == "empty";
   std::error_code ec;
+  if (fs::exists(resume, ec) && !matches) {
+    // The game was saved after this snapshot and then ended without closing.
+    // Keep the snapshot out of the way and start from the newer save.
+    setAside(resume, ".stale");
+    note = "Your in-game save is newer than the point you left off, so the game started from "
+           "that save.";
+  }
+  auto rom = files::utf8(item.file), save = files::utf8(battery);
+  audio::Gate quiet;
+  size = size_t(gameBoot(rom.c_str(), save.c_str()));
+  if (!size) throw ImportError::unsupported();
   if (fs::exists(resume, ec)) {
     auto data = files::read(resume, 1, 64u << 20);
     if (!data || data->size() != size || !gameRestore(data->data(), data->size())) {
       // Keep the unreadable snapshot beside the save and start from the
       // battery save instead, rather than refusing to open the cartridge.
-      auto aside = resume;
-      aside += ".unreadable";
-      fs::rename(resume, aside, ec);
-      gameBoot(files::utf8(item.file).c_str(), files::utf8(save).c_str());
+      // A rejected state can leave the core half loaded, so boot it again.
+      setAside(resume, ".unreadable");
       note = "Could not resume where you left off. Started from your last in-game save.";
+      if (size_t(gameBoot(rom.c_str(), save.c_str())) != size) {
+        gameClose();
+        throw ImportError::unsupported();
+      }
     }
   }
+  hz = gameRate();
+  w = gameWidth();
+  h = gameHeight();
   open = true;
   owner = this;
+}
+
+void Session::record() const {
+  files::writeAtomic(paired, batteryDigest(battery));
 }
 
 Session::~Session() {
@@ -170,6 +218,7 @@ void Session::save() {
   std::vector<uint8_t> data(size);
   if (!gameSave(data.data()) || !files::writeAtomic(resume, data.data(), data.size()))
     throw ImportError::snapshot();
+  record();
 }
 
 void Session::close() {
@@ -189,4 +238,6 @@ void Session::close() {
   }
   owner = nullptr;
   if (!failure.empty()) throw ImportError::snapshot();
+  // After the core has let go of the save, so this is its final content.
+  record();
 }

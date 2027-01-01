@@ -2,6 +2,7 @@
 // a running cartridge, resume snapshots and graphics pack installs.
 // Run through `python desktop/setup.py check`, which prepares the inputs.
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -11,6 +12,10 @@
 #include "../src/Content.h"
 #include "../src/Hash.h"
 #include "../src/Library.h"
+
+extern "C" {
+#include "../../ios/Platform/Core/GameRead.h"
+}
 
 namespace fs = std::filesystem;
 
@@ -98,6 +103,104 @@ void cartridge(const files::Path &inputs, const files::Path &root) {
   }
 }
 
+// The counter cartridge from setup.py: every press of A adds one to a count
+// and writes it to battery RAM, so a press is an in-game save.
+int count() {
+  auto port = gameReadFrame();
+  return port ? int(port->byte(0xC000)) : -1;
+}
+
+void press(Session &session) {
+  for (int i = 0; i < 4; i++) session.step(1);
+  for (int i = 0; i < 4; i++) session.step(0);
+}
+
+int saved(const files::Path &root, const Cartridge &game) {
+  auto data = bytes(root / files::fromUtf8(game.id + ".sav"));
+  return data.empty() ? -1 : data[0];
+}
+
+// A process that ends while the game is open, as a crash or a kill would.
+// `presses` in-game saves are made first. With `pause`, the console also
+// wrote a snapshot after them, as it does when the window loses focus.
+int abandon(const files::Path &root, int presses, bool pause) {
+  Library library(root);
+  auto session = library.open(library.entries().at(0));
+  for (int i = 0; i < 20; i++) session->step(0);
+  for (int i = 0; i < presses; i++) press(*session);
+  if (pause) session->save();
+  fflush(stdout);
+  std::_Exit(0);
+}
+
+bool runAbandon(const std::string &program, const files::Path &root, int presses, bool pause) {
+  std::string command = "\"" + program + "\" --abandon \"" + files::utf8(root) + "\" " +
+                        std::to_string(presses) + (pause ? " pause" : " leave");
+#ifdef _WIN32
+  command = "\"" + command + "\"";  // cmd.exe strips one outer pair of quotes
+#endif
+  return std::system(command.c_str()) == 0;
+}
+
+// The two quick-resume failures from issue 3, and that an honest resume
+// still works.
+void resume(const files::Path &inputs, const files::Path &root, const std::string &program) {
+  Library library(root);
+  auto game = library.add(inputs / "counter.gb");
+  expect(game.system == "GB", "the counter cartridge is a Game Boy game");
+  {
+    auto session = library.open(game);
+    expect(session->width() == 160 && session->height() == 144, "its picture is 160 by 144");
+    for (int i = 0; i < 20; i++) session->step(0);
+    expect(count() == 0, "the count starts at nothing");
+    session->close();
+  }
+  expect(library.hasResume(game), "leaving writes a resume snapshot at a count of 0");
+
+  expect(runAbandon(program, root, 2, false) && saved(root, game) == 2,
+         "two in-game saves, then the process ends without closing: the save holds 2");
+  {
+    auto session = library.open(game);
+    for (int i = 0; i < 20; i++) session->step(0);
+    expect(!session->warning().empty() && count() == 2,
+           "the older snapshot is not restored over the newer save");
+    press(*session);
+    session->close();
+  }
+  expect(saved(root, game) == 3, "saving once more holds 3, not 1");
+  {
+    auto session = library.open(game);
+    for (int i = 0; i < 5; i++) session->step(0);
+    expect(session->warning().empty() && count() == 3, "a snapshot that matches its save resumes");
+    session->close();
+  }
+
+  expect(runAbandon(program, root, 1, true) && saved(root, game) == 4,
+         "a save, a pause that snapshots, then the process ends: the save holds 4");
+  {
+    auto session = library.open(game);
+    for (int i = 0; i < 5; i++) session->step(0);
+    expect(session->warning().empty() && count() == 4, "the snapshot from that pause still resumes");
+    session->close();
+  }
+
+  // A snapshot of the wrong size must not block the game.
+  auto state = root / files::fromUtf8(game.id + "-v1.state");
+  auto whole = bytes(state);
+  whole.pop_back();
+  files::writeAtomic(state, whole.data(), whole.size());
+  {
+    auto session = library.open(game);
+    for (int i = 0; i < 20; i++) session->step(0);
+    expect(!session->warning().empty() && count() == 4,
+           "a truncated snapshot is set aside and the game opens from its save");
+    press(*session);
+    session->close();
+  }
+  expect(saved(root, game) == 5 && !library.open(game)->warning().size(),
+         "and it saves and resumes normally afterwards");
+}
+
 void graphics(const files::Path &inputs, const files::Path &root, bool compact) {
   const std::string revision = "a3a4f2622911c92a6205336ffcbb578005060fe7";
   auto hasColors = [](const files::Path &folder) {
@@ -150,6 +253,8 @@ void graphics(const files::Path &inputs, const files::Path &root, bool compact) 
 }  // namespace
 
 int main(int argc, char **argv) {
+  if (argc == 5 && !strcmp(argv[1], "--abandon"))
+    return abandon(files::fromUtf8(argv[2]), atoi(argv[3]), !strcmp(argv[4], "pause"));
   if (argc < 3) {
     fprintf(stderr, "usage: checks INPUTS SCRATCH [--compact]\n");
     return 2;
@@ -162,6 +267,7 @@ int main(int argc, char **argv) {
   try {
     digests();
     cartridge(inputs, scratch / "library");
+    resume(inputs, scratch / "resume", argv[0]);
     graphics(inputs, scratch / "graphics", compact);
   } catch (const std::exception &error) {
     printf("FAIL  stopped early: %s\n", error.what());
