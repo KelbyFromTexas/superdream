@@ -9,6 +9,9 @@
 // What the console tells a running game once per displayed frame.
 struct FrameInfo {
   int width = 0, height = 0;  // drawable size in pixels
+  // Where the game's picture goes, in pixels from the top left. The whole
+  // window, or the handheld's screen when the shell is showing.
+  float viewX = 0, viewY = 0, viewWidth = 0, viewHeight = 0;
   float scale = 1;            // pixels per layout point
   double elapsed = 0;         // seconds since the previous frame
   int keys = 0;               // physical buttons, as a GBA key mask

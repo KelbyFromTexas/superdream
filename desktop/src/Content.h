@@ -9,8 +9,8 @@
 // console: Packs/<revision>/generations/<generation>/ holds an immutable,
 // validated folder and active.json names the one in use.
 //
-// Plain PRSMN001 archives are supported. Compact SDREAM02 archives need the
-// block decoder and are reported as unsupported for now.
+// Plain PRSMN001 and compact SDREAM02 archives are both read. Compact .bin
+// members are expanded while installing.
 class PackStore {
  public:
   using Validator = std::function<void(const files::Path &)>;

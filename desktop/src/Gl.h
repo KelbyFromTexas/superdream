@@ -46,7 +46,8 @@
   X(PFNGLDELETERENDERBUFFERSPROC, DeleteRenderbuffers) \
   X(PFNGLTEXSTORAGE2DPROC, TexStorage2D) \
   X(PFNGLACTIVETEXTUREPROC, ActiveTexture) \
-  X(PFNGLCLIPCONTROLPROC, ClipControl)
+  X(PFNGLCLIPCONTROLPROC, ClipControl) \
+  X(PFNGLGENERATEMIPMAPPROC, GenerateMipmap)
 
 namespace gl {
 #define X(type, name) extern type name;
@@ -98,3 +99,4 @@ bool load();
 #define glTexStorage2D gl::TexStorage2D
 #define glActiveTexture gl::ActiveTexture
 #define glClipControl gl::ClipControl
+#define glGenerateMipmap gl::GenerateMipmap

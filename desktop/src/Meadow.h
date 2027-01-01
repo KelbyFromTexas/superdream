@@ -73,7 +73,9 @@ class Canvas {
  public:
   ~Canvas();
   void begin(int width, int height);
-  void present();  // resolve into the window's framebuffer
+  // Resolve into the window's framebuffer, at this corner counted from the
+  // bottom left as OpenGL does.
+  void present(int x = 0, int y = 0);
  private:
   GLuint target = 0, color = 0, depth = 0;
   int w = 0, h = 0;

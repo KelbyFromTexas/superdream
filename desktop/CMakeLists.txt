@@ -3,7 +3,7 @@ project(superdream_desktop C CXX)
 
 # Run desktop/setup.py instead of configuring by hand. It fetches the pinned
 # dependencies into .local/, builds the emulator core and passes these paths.
-set(DEPS "" CACHE PATH "Folder holding imgui and json")
+set(DEPS "" CACHE PATH "Folder holding imgui, json, brotli and stb")
 set(MGBA_SOURCE "" CACHE PATH "mGBA 0.10.5 source tree")
 set(MGBA_BUILD "" CACHE PATH "Folder holding libmgba.a and its generated headers")
 set(MGBA_DEFINES "" CACHE STRING "Definitions the core was compiled with")
@@ -33,7 +33,11 @@ add_library(vendor STATIC
   ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp
   ${IMGUI}/backends/imgui_impl_sdl3.cpp ${IMGUI}/backends/imgui_impl_opengl3.cpp)
 target_include_directories(vendor SYSTEM PUBLIC
-  ${IMGUI} ${IMGUI}/backends ${DEPS}/json)
+  ${IMGUI} ${IMGUI}/backends ${DEPS}/json ${DEPS}/stb)
+# Only the decoder, for compact graphics packs.
+file(GLOB brotli_sources ${DEPS}/brotli/c/common/*.c ${DEPS}/brotli/c/dec/*.c)
+add_library(brotli STATIC ${brotli_sources})
+target_include_directories(brotli SYSTEM PUBLIC ${DEPS}/brotli/c/include)
 target_link_libraries(vendor PUBLIC SDL3::SDL3)
 
 # The only code that talks to mGBA, shared with the iOS console.
@@ -48,20 +52,32 @@ else()
   target_link_libraries(core PUBLIC m)
 endif()
 
+# Everything that works without a window, shared with the headless checks.
+add_library(engine STATIC
+  src/Library.cpp src/Content.cpp src/Hash.cpp src/Files.cpp src/Audio.cpp)
+target_link_libraries(engine PUBLIC core vendor brotli)
+
 add_executable(console
-  src/Main.cpp src/Library.cpp src/Content.cpp src/Hash.cpp src/Files.cpp src/Settings.cpp
-  src/Audio.cpp src/Input.cpp src/Gl.cpp src/Meadow.cpp src/Player.cpp src/Grove.cpp)
+  src/Main.cpp src/Settings.cpp src/Input.cpp src/Gl.cpp src/Meadow.cpp src/Player.cpp
+  src/Grove.cpp src/Shell.cpp)
 set_target_properties(console PROPERTIES OUTPUT_NAME "${APP_NAME}")
 target_compile_definitions(console PRIVATE APP_NAME="${APP_NAME}")
-target_link_libraries(console PRIVATE core vendor OpenGL::GL)
+target_link_libraries(console PRIVATE engine OpenGL::GL)
+
+add_executable(checks tests/Check.cpp)
+target_link_libraries(checks PRIVATE engine)
+
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-  target_compile_options(console PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+  foreach(target engine console checks)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+  endforeach()
 endif()
 if(WIN32)
   # No console window, and no runtime DLLs to ship apart from SDL3.
   set_target_properties(console PROPERTIES WIN32_EXECUTABLE ON)
   if(MINGW)
     target_link_options(console PRIVATE -static)
+    target_link_options(checks PRIVATE -static)
   endif()
   add_custom_command(TARGET console POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

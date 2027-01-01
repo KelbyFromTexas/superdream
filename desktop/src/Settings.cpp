@@ -30,6 +30,7 @@ void Settings::load(const files::Path &file) {
     smooth = obj.value("smooth", smooth);
     wholeSteps = obj.value("wholeSteps", wholeSteps);
     fullscreen = obj.value("fullscreen", fullscreen);
+    handheld = obj.value("handheld", handheld);
     fastSpeed = obj.value("fastSpeed", fastSpeed);
     if (fastSpeed < 2 || fastSpeed > 16) fastSpeed = 4;
     auto valid = [](int code) { return code > 0 && code < SDL_SCANCODE_COUNT; };
@@ -51,6 +52,7 @@ void Settings::save(const files::Path &file) const {
   json obj = {{"volume", volume},         {"muted", muted},
               {"smooth", smooth},         {"wholeSteps", wholeSteps},
               {"fullscreen", fullscreen}, {"fastSpeed", fastSpeed},
+              {"handheld", handheld},
               {"keys", bindings},         {"fastKey", fastKey}};
   files::writeAtomic(file, obj.dump(2));
 }

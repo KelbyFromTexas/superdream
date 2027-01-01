@@ -13,6 +13,7 @@ struct Settings {
   bool smooth = false;      // soften the Classic picture
   bool wholeSteps = false;  // scale the Classic picture by whole numbers only
   bool fullscreen = false;
+  bool handheld = true;     // frame the picture in the photographed handheld
   int fastSpeed = 4;
   int keys[ButtonCount];    // SDL scancodes
   int fastKey;

@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import platform
 import shutil
@@ -34,6 +35,15 @@ IMGUI = (
 JSON = (
     "https://github.com/nlohmann/json/releases/download/v3.12.0/json.hpp",
     "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63",
+)
+STB_IMAGE = (
+    "https://raw.githubusercontent.com/nothings/stb/"
+    "21866938dc8288aec83f31bb02e655a0d3847cd7/stb_image.h",
+    "dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020",
+)
+BROTLI = (
+    "https://codeload.github.com/google/brotli/tar.gz/refs/tags/v1.2.1",
+    "98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f",
 )
 # Windows only. Other systems use the SDL3 their package manager provides.
 SDL = (
@@ -100,6 +110,9 @@ def dependencies():
     unpack(fetch(MGBA, LOCAL / "core.tgz"), SOURCE, "mgba-0.10.5", skip=("cinema",))
     unpack(fetch(IMGUI, DEPS / "imgui-1.93.1.tar.gz"), DEPS / "imgui", "imgui-1.93.1")
     fetch(JSON, DEPS / "json" / "nlohmann" / "json.hpp")
+    fetch(STB_IMAGE, DEPS / "stb" / "stb_image.h")
+    unpack(fetch(BROTLI, DEPS / "brotli-1.2.1.tar.gz"), DEPS / "brotli", "brotli-1.2.1",
+           skip=("tests", "research", "java", "js", "go", "python", "csharp", "docs"))
     if WINDOWS:
         unpack(fetch(SDL, DEPS / "SDL3-devel-3.4.22-mingw.tar.gz"), DEPS / "SDL3", "SDL3-3.4.22")
 
@@ -141,8 +154,36 @@ def console(cc, cxx, generator, mgba, defines, args):
         command.append(f"-DCMAKE_PREFIX_PATH={(DEPS / 'SDL3' / 'x86_64-w64-mingw32').as_posix()}")
     run(*command)
     run("cmake", "--build", out, "--parallel")
+    handheld(out / "shell")
     name = args.name or ("Console" if args.independent else "superdream")
     print(f"\nBuilt {out / (name + ('.exe' if WINDOWS else ''))}")
+
+
+def handheld(target):
+    """Convert the photographed handheld for the forms a desktop window uses."""
+    try:
+        import pillow_heif
+        from PIL import Image
+    except ImportError:
+        print("Left out the handheld artwork. To include it, run "
+              "`python -m pip install pillow-heif` and this script again.")
+        return
+    pillow_heif.register_heif_opener()
+    source = ROOT / "ios/Console/Hardware/deck"
+    forms = json.loads((source / "deck.json").read_text(encoding="utf-8"))
+    names = ("wide", "short", "duo")
+    for name in names:
+        for photo in sorted((source / name).iterdir()):
+            png = target / name / (photo.stem + ".png")
+            if png.exists() and png.stat().st_mtime >= photo.stat().st_mtime:
+                continue
+            png.parent.mkdir(parents=True, exist_ok=True)
+            if photo.suffix == ".png":
+                shutil.copyfile(photo, png)
+            else:
+                Image.open(photo).save(png, compress_level=3)
+    (target / "deck.json").write_text(json.dumps({n: forms[n] for n in names}), encoding="utf-8")
+    print(f"Handheld artwork is in {target}")
 
 
 def sample():
@@ -176,15 +217,68 @@ def sample():
     print(out / "Garden.prismpack")
 
 
+def pack(*arguments):
+    subprocess.run([sys.executable, "-B", ROOT / "ios/Tools/prism_pack.py", *arguments],
+                   check=True, capture_output=True)
+
+
+def check():
+    """Run the headless checks against freshly made cartridges and packs."""
+    program = WORK / "build" / ("checks.exe" if WINDOWS else "checks")
+    if not program.exists():
+        sys.exit("Build first: python desktop/setup.py")
+    sample()
+    rev = "a3a4f2622911c92a6205336ffcbb578005060fe7"
+    with tempfile.TemporaryDirectory() as scratch:
+        inputs = Path(scratch) / "inputs"
+        shutil.copytree(WORK / "sample", inputs)
+        (inputs / "not-a-game.gba").write_bytes(b"This is not a cartridge. " * 40)
+        # The colours from ios/Tools/PACKS.md, as a base and as a personal pack.
+        garden = inputs / "garden"
+        pack("extract", inputs / "Garden.prismpack", garden)
+        shutil.copy(garden / "flowers.json", inputs / "flowers.json")
+        mine = inputs / "mine"
+        mine.mkdir()
+        (mine / "flowers.json").write_bytes(b'{"version":1,"petals":12003244,"heart":3369727}')
+        pack("overlay", mine, inputs / "colors.prismpack", "--revision", rev,
+             "--base", inputs / "Garden.prismpack")
+        damaged = bytearray((inputs / "Garden.prismpack").read_bytes())
+        damaged[-5] ^= 1
+        (inputs / "damaged.prismpack").write_bytes(damaged)
+        # A synthetic mesh over two 4 MiB blocks, for the compact format.
+        world = inputs / "scene" / "world"
+        world.mkdir(parents=True)
+        mesh = bytearray()
+        for i in range(250_000):
+            mesh += (i * 7 & 0xffff).to_bytes(2, "little") * 3 + bytes((i * k) & 255 for k in range(14))
+        (world / "scene.bin").write_bytes(mesh + b"tail")
+        (world / "notes.json").write_bytes(b'{"about":"synthetic test mesh"}')
+        other = "00000000000000000000000000000000000000a1"
+        pack("base", inputs / "scene", inputs / "scene.prismpack", "--revision", other)
+        arguments = [program, inputs, Path(scratch) / "work"]
+        try:
+            import brotli  # noqa: F401
+            import numpy  # noqa: F401
+            pack("compact", inputs / "scene.prismpack", inputs / "scene.dreampack",
+                 "--mesh", "world/scene.bin")
+            arguments.append("--compact")
+        except ImportError:
+            pass
+        result = subprocess.run([str(a) for a in arguments])
+    sys.exit(result.returncode)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("target", nargs="?", default="build", choices=("build", "sample"))
+    p.add_argument("target", nargs="?", default="build", choices=("build", "sample", "check"))
     p.add_argument("--independent", action="store_true",
                    help="use the neutral name, as TRADEMARKS.md asks of forks")
     p.add_argument("--name", help="your own window title and data folder name")
     args = p.parse_args()
     if args.target == "sample":
         return sample()
+    if args.target == "check":
+        return check()
     cc, cxx, generator = tools()
     dependencies()
     mgba, defines = core(cc, cxx, generator)

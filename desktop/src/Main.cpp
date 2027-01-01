@@ -21,6 +21,7 @@
 #include "Input.h"
 #include "Package.h"
 #include "Settings.h"
+#include "Shell.h"
 
 #ifndef APP_NAME
 #define APP_NAME "Console"
@@ -81,6 +82,10 @@ struct App {
   bool openSettings = false, openGraphics = false, openRename = false, openRemove = false;
   char renameText[128] = "";
 
+  Shell shell;
+  bool framed = false;                       // the handheld is around the picture this frame
+  bool mouseLibrary = false, mouseFlip = false;
+
   std::string toast;
   Uint64 toastUntil = 0;
 
@@ -136,6 +141,18 @@ struct App {
     refresh();
   }
 
+  // The 3D key: the same cartridge, the other picture.
+  bool canFlip() const {
+    return playing && packageFor(current.id) && PackStore(root, current.id).content();
+  }
+  void flip() {
+    if (!canFlip()) return;
+    Cartridge game = current;
+    bool classic = enhanced;
+    stop();
+    play(game, classic);
+  }
+
   void suspend() {
     if (!playing) return;
     try {
@@ -175,8 +192,8 @@ struct App {
   }
 
   void importAny(const files::Path &file) {
-    auto name = files::utf8(file.filename());
-    if (name.size() > 10 && name.rfind(".prismpack") == name.size() - 10) {
+    auto kind = files::utf8(file.extension());
+    if (kind == ".prismpack" || kind == ".dreampack") {
       if (playing) return say("Return to the library to install a pack.");
       importPack(file, "");
     } else {
@@ -191,7 +208,7 @@ struct App {
                            true);
   }
   void choosePack(const std::string &revision) {
-    static const SDL_DialogFileFilter filters[] = {{"Graphics packs", "prismpack"}};
+    static const SDL_DialogFileFilter filters[] = {{"Graphics packs", "prismpack;dreampack"}};
     SDL_ShowOpenFileDialog(onPicked, new Picked{Picked::pack, revision, {}}, window, filters, 1,
                            nullptr, false);
   }
@@ -228,6 +245,7 @@ struct App {
     ImGui::Checkbox("Soften pixels", &settings.smooth);
     ImGui::Checkbox("Scale by whole numbers only", &settings.wholeSteps);
     ImGui::SeparatorText("Window");
+    if (shell.available()) ImGui::Checkbox("Show the handheld around the game", &settings.handheld);
     if (ImGui::Checkbox("Full screen (F11)", &settings.fullscreen))
       SDL_SetWindowFullscreen(window, settings.fullscreen);
     ImGui::SetNextItemWidth(220 * unit);
@@ -555,6 +573,10 @@ struct App {
       suspend();
       if (toastUntil < SDL_GetTicks()) say("Saved. The game resumes here next time.");
     }
+    if (canFlip() && ImGui::Button(enhanced ? "Switch to Classic" : "Switch to enhanced", wide)) {
+      flip();
+      return ImGui::End();
+    }
     if (ImGui::Button("Restart the game", wide)) {
       Cartridge game = current;
       bool classic = !enhanced;
@@ -658,7 +680,7 @@ struct Options {
   std::string data, play, screenshot, open;
   std::vector<std::string> imports;
   bool classic = false;
-  int frames = 0, hold = 0;
+  int frames = 0, hold = 0, width = 1200, height = 800;
 };
 
 Options parse(int argc, char **argv) {
@@ -674,6 +696,7 @@ Options parse(int argc, char **argv) {
     else if (arg == "--hold") out.hold = atoi(value().c_str());
     else if (arg == "--screenshot") out.screenshot = value();
     else if (arg == "--open") out.open = value();
+    else if (arg == "--size") sscanf(value().c_str(), "%dx%d", &out.width, &out.height);
     else if (!arg.empty() && arg[0] != '-') out.imports.push_back(arg);
   }
   return out;
@@ -764,7 +787,8 @@ int main(int argc, char **argv) {
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 5);
   SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
   SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
-  app.window = SDL_CreateWindow(APP_NAME, 1200, 800,
+  app.window = SDL_CreateWindow(APP_NAME, std::clamp(options.width, 480, 7680),
+                                std::clamp(options.height, 360, 4320),
                                 SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
                                     SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
   SDL_GLContext context = app.window ? SDL_GL_CreateContext(app.window) : nullptr;
@@ -792,6 +816,8 @@ int main(int argc, char **argv) {
   ImGui_ImplSDL3_InitForOpenGL(app.window, context);
   ImGui_ImplOpenGL3_Init("#version 450");
 
+  if (char *base = const_cast<char *>(SDL_GetBasePath()))
+    app.shell.load(files::fromUtf8(base) / "shell");
   audio::start();
   for (auto &file : options.imports) app.importAny(files::fromUtf8(file));
   app.refresh();
@@ -890,6 +916,30 @@ int main(int argc, char **argv) {
       info.paused = app.menuOpen;
       bool typing = app.menuOpen || app.rebinding >= 0;
       info.keys = typing ? 0 : (input::keys(app.settings) | options.hold);
+      // The handheld frames the picture when its photographs are installed
+      // and the window is wide enough. Its keys answer the mouse.
+      app.framed = app.settings.handheld && app.shell.arrange(float(width), float(height));
+      info.viewWidth = float(width);
+      info.viewHeight = float(height);
+      bool library = false, flip = false;
+      if (app.framed) {
+        ImVec2 a = app.shell.pictureMin(), b = app.shell.pictureMax();
+        info.viewX = a.x;
+        info.viewY = a.y;
+        info.viewWidth = b.x - a.x;
+        info.viewHeight = b.y - a.y;
+        glClearColor(0.055f, 0.043f, 0.10f, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        if (!typing && io.MouseDown[0] && !io.WantCaptureMouse) {
+          auto touch = app.shell.touch(io.MousePos);
+          info.keys |= touch.keys;
+          library = touch.library;
+          flip = touch.flip;
+        }
+      }
+      bool pressedLibrary = library && !app.mouseLibrary, pressedFlip = flip && !app.mouseFlip;
+      app.mouseLibrary = library;
+      app.mouseFlip = flip;
       info.speed = !typing && input::fast(app.settings) ? app.settings.fastSpeed : 1;
       info.smooth = app.settings.smooth;
       info.wholeSteps = app.settings.wholeSteps;
@@ -899,7 +949,15 @@ int main(int argc, char **argv) {
         app.say(error.what());
         app.leave = true;
       }
-      if (app.menuOpen) app.pauseMenu();
+      if (app.framed)
+        app.shell.draw(ImGui::GetBackgroundDrawList(), info.keys, library, flip, app.canFlip());
+      if (pressedLibrary) {
+        app.menuOpen = true;
+        app.suspend();
+      } else if (pressedFlip) {
+        app.flip();
+      }
+      if (app.menuOpen && app.playing) app.pauseMenu();
     } else {
       app.shelf();
     }

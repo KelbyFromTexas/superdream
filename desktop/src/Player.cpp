@@ -43,14 +43,17 @@ class ClassicController : public GameController {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
     glBindTexture(GL_TEXTURE_2D, 0);
 
-    // Fit the window and keep square pixels. Whole steps avoid uneven rows.
-    ImVec2 view = ImGui::GetIO().DisplaySize;
+    // Fit the view and keep square pixels. Whole steps avoid uneven rows.
+    ImVec2 corner(info.viewX, info.viewY), view(info.viewWidth, info.viewHeight);
     float zoom = view.x / w < view.y / h ? view.x / w : view.y / h;
     if (info.wholeSteps && zoom >= 1) zoom = float(int(zoom));
     ImVec2 size(w * zoom, h * zoom);
-    ImVec2 origin(float(int((view.x - size.x) / 2)), float(int((view.y - size.y) / 2)));
-    ImGui::GetBackgroundDrawList()->AddImage(ImTextureRef(ImTextureID(picture)), origin,
-                                             ImVec2(origin.x + size.x, origin.y + size.y));
+    ImVec2 origin(corner.x + float(int((view.x - size.x) / 2)),
+                  corner.y + float(int((view.y - size.y) / 2)));
+    auto list = ImGui::GetBackgroundDrawList();
+    list->AddRectFilled(corner, ImVec2(corner.x + view.x, corner.y + view.y), IM_COL32_BLACK);
+    list->AddImage(ImTextureRef(ImTextureID(picture)), origin,
+                   ImVec2(origin.x + size.x, origin.y + size.y));
   }
 
   void suspend() override {

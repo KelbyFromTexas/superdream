@@ -368,15 +368,16 @@ class GroveController : public GameController {
 
   void frame(const FrameInfo &info) override {
     auto &io = ImGui::GetIO();
-    float viewWidth = io.DisplaySize.x > 1 ? io.DisplaySize.x : 1;
-    float viewHeight = io.DisplaySize.y > 1 ? io.DisplaySize.y : 1;
+    float viewWidth = info.viewWidth > 1 ? info.viewWidth : 1;
+    float viewHeight = info.viewHeight > 1 ? info.viewHeight : 1;
     float width = std::fmax(5.8f, 5.7f * viewWidth / viewHeight);
 
-    // A click or drag asks for a destination. The pad steers directly.
-    if (io.MouseDown[0] && !io.WantCaptureMouse) {
-      Point offset{io.MousePos.x - viewWidth / 2, io.MousePos.y - viewHeight / 2};
+    // A click or drag on the picture asks for a destination. The pad steers directly.
+    Point offset{io.MousePos.x - info.viewX - viewWidth / 2,
+                 io.MousePos.y - info.viewY - viewHeight / 2};
+    bool onPicture = std::fabs(offset.x) <= viewWidth / 2 && std::fabs(offset.y) <= viewHeight / 2;
+    if (io.MouseDown[0] && !io.WantCaptureMouse && onPicture)
       destination = offset * Point{1, 1.5186f} * (width / viewWidth) * 24;
-    }
     int pad = info.keys & 0xf0;
     if (pad) destination.reset();
 
@@ -437,7 +438,9 @@ class GroveController : public GameController {
 
   void draw(const FrameInfo &info, float width) {
     float time = float(elapsed);
-    float aspect = float(info.width) / float(info.height > 0 ? info.height : 1);
+    int viewWidth = int(info.viewWidth) > 1 ? int(info.viewWidth) : 1;
+    int viewHeight = int(info.viewHeight) > 1 ? int(info.viewHeight) : 1;
+    float aspect = float(viewWidth) / float(viewHeight);
     V eye{0, 7.65f, 8};
     meadow::Frame frame{};
     frame.eye = {eye.x, eye.y, eye.z, 1};
@@ -488,9 +491,9 @@ class GroveController : public GameController {
       renderer.end();
     };
     encode(true);
-    canvas.begin(info.width, info.height);
+    canvas.begin(viewWidth, viewHeight);
     encode(false);
-    canvas.present();
+    canvas.present(int(info.viewX), info.height - int(info.viewY) - viewHeight);
     glViewport(0, 0, info.width, info.height);
   }
 
@@ -500,7 +503,6 @@ class GroveController : public GameController {
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
-    auto &io = ImGui::GetIO();
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.05f, 0.18f, 0.19f, 0.68f));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.14f));
@@ -509,13 +511,15 @@ class GroveController : public GameController {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8 * unit, 6 * unit));
 
-    ImGui::SetNextWindowPos(ImVec2(16 * unit, 12 * unit));
+    const ImVec2 corner(info.viewX, info.viewY), view(info.viewWidth, info.viewHeight);
+    ImGui::SetNextWindowPos(ImVec2(corner.x + 16 * unit, corner.y + 12 * unit));
     if (ImGui::Begin("##grove-library", nullptr, chrome)) {
       if (ImGui::Button("Library") && openShelf) openShelf();
     }
     ImGui::End();
 
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 16 * unit, 12 * unit), 0, ImVec2(1, 0));
+    ImGui::SetNextWindowPos(ImVec2(corner.x + view.x - 16 * unit, corner.y + 12 * unit), 0,
+                            ImVec2(1, 0));
     if (ImGui::Begin("##grove-mode", nullptr, chrome)) {
       if (ImGui::Button(inspecting ? "Sunlight" : "Normals")) inspecting = !inspecting;
       if (ImGui::IsItemHovered())
@@ -523,7 +527,7 @@ class GroveController : public GameController {
     }
     ImGui::End();
 
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y - 14 * unit), 0,
+    ImGui::SetNextWindowPos(ImVec2(corner.x + view.x / 2, corner.y + view.y - 14 * unit), 0,
                             ImVec2(0.5f, 1));
     if (ImGui::Begin("##grove-counter", nullptr, chrome | ImGuiWindowFlags_NoInputs)) {
       if (visits)

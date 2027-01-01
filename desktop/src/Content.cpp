@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 
+#include <brotli/decode.h>
 #include <nlohmann/json.hpp>
 
 #include "Hash.h"
@@ -175,6 +176,40 @@ Header parse(const std::string &index, const std::string &revision) {
   return out;
 }
 
+uint32_t little(const char *p) {
+  return uint8_t(p[0]) | uint8_t(p[1]) << 8 | uint8_t(p[2]) << 16 | uint32_t(uint8_t(p[3])) << 24;
+}
+
+// One block of a compact .bin member, as prism_pack.decode_frame reads it.
+// Mode 0 is stored as is, 1 is Brotli, and 20 is Brotli over byte lanes of
+// 20-byte vertices that hold each row's difference from the one before.
+void decodeFrame(int mode, const std::vector<char> &body, std::vector<char> &out) {
+  if (mode == 0) {
+    require(body.size() == out.size());
+    out = body;
+    return;
+  }
+  require(mode == 1 || mode == 20);
+  std::vector<char> raw(out.size());
+  size_t produced = raw.size();
+  auto result = BrotliDecoderDecompress(body.size(), reinterpret_cast<const uint8_t *>(body.data()),
+                                        &produced, reinterpret_cast<uint8_t *>(raw.data()));
+  require(result == BROTLI_DECODER_RESULT_SUCCESS && produced == raw.size());
+  if (mode == 1) {
+    out.swap(raw);
+    return;
+  }
+  size_t rows = raw.size() / size_t(mode), end = rows * size_t(mode);
+  for (size_t lane = 0; lane < size_t(mode); lane++) {
+    uint8_t sum = 0;
+    for (size_t row = 0; row < rows; row++) {
+      sum = uint8_t(sum + uint8_t(raw[lane * rows + row]));
+      out[row * size_t(mode) + lane] = char(sum);
+    }
+  }
+  std::copy(raw.begin() + end, raw.end(), out.begin() + end);
+}
+
 struct Staging {
   files::Path path;
   ~Staging() {
@@ -232,11 +267,9 @@ PackStore::State PackStore::install(const files::Path &archive, const Validator 
   std::ifstream in(archive, std::ios::binary);
   char prefix[12];
   require(bool(in.read(prefix, 12)));
-  if (!memcmp(prefix, "SDREAM02", 8))
-    throw ImportError("This is a compact pack. The desktop build reads plain packs for now.");
-  require(!memcmp(prefix, "PRSMN001", 8));
-  uint32_t length = uint8_t(prefix[8]) | uint8_t(prefix[9]) << 8 | uint8_t(prefix[10]) << 16 |
-                    uint32_t(uint8_t(prefix[11])) << 24;
+  bool compact = !memcmp(prefix, "SDREAM02", 8);
+  require(compact || !memcmp(prefix, "PRSMN001", 8));
+  uint32_t length = little(prefix + 8);
   require(length > 0 && length <= maxIndex);
   std::string index(length, '\0');
   require(bool(in.read(index.data(), length)));
@@ -267,22 +300,54 @@ PackStore::State PackStore::install(const files::Path &archive, const Validator 
   auto candidate = staging.path / files::fromUtf8(header.generation);
   fs::create_directories(candidate, ec);
   require(!ec);
-  std::vector<char> block(1 << 20);
+  // A compact archive lists each member's stored length before the payloads.
+  // Files are expanded as they are installed, so a game reads plain data.
+  std::vector<char> table(compact ? 4 * header.entries.size() : 0);
+  require(table.empty() || bool(in.read(table.data(), std::streamsize(table.size()))));
+  std::vector<char> block, body;
+  size_t member = 0;
   for (auto &[name, entry] : header.entries) {
+    uint64_t stored = compact ? little(table.data() + 4 * member) : entry.bytes;
+    member++;
+    require(stored > 0 && stored <= entry.bytes);
+    bool compressed = stored < entry.bytes;
+    require(!compressed || (endsWith(name, ".bin") && stored >= 18));
+    uint64_t left = stored;
+    auto take = [&](char *to, size_t n) {
+      require(n <= left && bool(in.read(to, std::streamsize(n))));
+      left -= n;
+    };
+    if (compressed) {
+      char mark[12];
+      take(mark, 12);
+      require(!memcmp(mark, "SDBLOCK1", 8) && little(mark + 8) == entry.bytes);
+    }
     auto target = candidate / files::fromUtf8(name);
     fs::create_directories(target.parent_path(), ec);
     std::ofstream out(target, std::ios::binary | std::ios::trunc);
     require(bool(out));
     Sha256 hash;
-    for (uint64_t left = entry.bytes; left;) {
-      auto n = std::streamsize(left < block.size() ? left : block.size());
-      require(bool(in.read(block.data(), n)));
-      hash.update(block.data(), size_t(n));
-      out.write(block.data(), n);
-      left -= uint64_t(n);
+    for (uint64_t remaining = entry.bytes; remaining;) {
+      size_t limit = compressed ? 4u << 20 : 1u << 20;
+      size_t count = remaining < limit ? size_t(remaining) : limit;
+      block.resize(count);
+      if (compressed) {
+        char frame[5];
+        take(frame, 5);
+        uint32_t size = little(frame + 1);
+        require(size > 0 && size <= count);
+        body.resize(size);
+        take(body.data(), size);
+        decodeFrame(uint8_t(frame[0]), body, block);
+      } else {
+        take(block.data(), count);
+      }
+      hash.update(block.data(), count);
+      out.write(block.data(), std::streamsize(count));
+      remaining -= count;
     }
     out.flush();
-    require(bool(out) && hash.hex() == entry.sha256);
+    require(left == 0 && bool(out) && hash.hex() == entry.sha256);
   }
   require(in.peek() == std::ifstream::traits_type::eof());
   if (header.kind == "overlay") {
