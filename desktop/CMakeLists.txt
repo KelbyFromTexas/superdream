@@ -64,7 +64,7 @@ set_target_properties(console PROPERTIES OUTPUT_NAME "${APP_NAME}")
 target_compile_definitions(console PRIVATE APP_NAME="${APP_NAME}")
 target_link_libraries(console PRIVATE engine OpenGL::GL)
 
-add_executable(checks tests/Check.cpp)
+add_executable(checks tests/Check.cpp src/Input.cpp)
 target_link_libraries(checks PRIVATE engine)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
