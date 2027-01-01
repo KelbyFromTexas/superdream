@@ -129,7 +129,7 @@
     },
     "desktop/CMakeLists.txt": {
       "license": "MIT",
-      "sha256": "dddea10c22e5fbfca55fec2379ae861638c352277ec4841b4662798bec778188",
+      "sha256": "fea53abd5a8a02591f540a026a8fae6043aaeb96a2ff4d20bc243881574c1214",
       "source": "desktop/CMakeLists.txt"
     },
     "desktop/README.md": {
@@ -204,7 +204,7 @@
     },
     "desktop/src/Input.cpp": {
       "license": "MIT",
-      "sha256": "42c1ffa6c2c08846616ae5acc528b043e9f8038a940a47f5b800d32e0fbebe9b",
+      "sha256": "6f130e95b2faadeb149e7e7b2936ea2a16a6d05e47e32d27813fb07852a0a002",
       "source": "desktop/src/Input.cpp"
     },
     "desktop/src/Input.h": {
@@ -274,7 +274,7 @@
     },
     "desktop/tests/Check.cpp": {
       "license": "MIT",
-      "sha256": "2d1c8586dbab10b50b38c2fdd2864382065a0b62a78822fe95d4b14f4852bd60",
+      "sha256": "3d2747e23de1b4fbc65ac0b5494f95513a4e3187094151b6e402b15efb0a4ba0",
       "source": "desktop/tests/Check.cpp"
     },
     "ios/Console/AppSettings.swift": {

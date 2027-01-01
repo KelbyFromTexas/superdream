@@ -11,6 +11,7 @@
 
 #include "../src/Content.h"
 #include "../src/Hash.h"
+#include "../src/Input.h"
 #include "../src/Library.h"
 
 extern "C" {
@@ -62,6 +63,36 @@ void digests() {
   for (int i = 0; i < 1000; i++) streamed.update(long1.data(), long1.size());
   expect(streamed.hex() == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
          "SHA-256 of a million letters, streamed");
+}
+
+void duplicateGamepad() {
+  if (!SDL_Init(SDL_INIT_GAMEPAD)) {
+    expect(false, SDL_GetError());
+    return;
+  }
+  SDL_VirtualJoystickDesc desc{};
+  SDL_INIT_INTERFACE(&desc);
+  desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+  desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+  desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+  SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+  if (id) {
+    SDL_Event event{};
+    event.gdevice.which = id;
+    event.type = SDL_EVENT_GAMEPAD_ADDED;
+    input::handle(event);
+    input::handle(event);
+    expect(SDL_GetGamepadFromID(id) != nullptr, "the virtual gamepad opens");
+    // Keep the device attached so SDL cannot hide a leaked open handle.
+    event.type = SDL_EVENT_GAMEPAD_REMOVED;
+    input::handle(event);
+    expect(SDL_GetGamepadFromID(id) == nullptr, "one removal closes a twice-announced gamepad");
+    input::shutdown();
+    SDL_DetachVirtualJoystick(id);
+  } else {
+    expect(false, SDL_GetError());
+  }
+  SDL_Quit();
 }
 
 void cartridge(const files::Path &inputs, const files::Path &root) {
@@ -266,6 +297,7 @@ int main(int argc, char **argv) {
   fs::create_directories(scratch, ec);
   try {
     digests();
+    duplicateGamepad();
     cartridge(inputs, scratch / "library");
     resume(inputs, scratch / "resume", argv[0]);
     graphics(inputs, scratch / "graphics", compact);

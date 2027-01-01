@@ -17,6 +17,8 @@ const SDL_GamepadButton padButtons[ButtonCount] = {
 
 void handle(const SDL_Event &event) {
   if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
+    for (auto pad : pads)
+      if (SDL_GetGamepadID(pad) == event.gdevice.which) return;
     if (auto pad = SDL_OpenGamepad(event.gdevice.which)) pads.push_back(pad);
   } else if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
     auto pad = SDL_GetGamepadFromID(event.gdevice.which);
